@@ -1,0 +1,14 @@
+# secrets: never commit the key
+.env
+
+# environment and caches
+.venv/
+__pycache__/
+.DS_Store
+
+# event logs: too big for GitHub and they have their own licences (see README)
+logs/
+
+# copyrighted papers and the presentation (cite the papers instead of copying them)
+*.pdf
+*.pptx

@@ -1,0 +1,6 @@
+networkx
+fastapi
+uvicorn
+python-multipart
+python-dotenv
+openai   # only for LLM naming (Azure OpenAI)

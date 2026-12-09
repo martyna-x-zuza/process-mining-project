@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Process decomposition</title>
+<script src="https://unpkg.com/cytoscape@3.30.2/dist/cytoscape.min.js"></script>
+<script src="https://unpkg.com/dagre@0.8.5/dist/dagre.min.js"></script>
+<script src="https://unpkg.com/cytoscape-dagre@2.5.0/cytoscape-dagre.js"></script>
+<style>
+  body { margin: 0; font-family: system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; }
+  #bar { padding: 8px 12px; background: #f2f2f2; border-bottom: 1px solid #ccc; display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  #bar label { font-size: 13px; }
+  #bar input[type=range] { vertical-align: middle; width: 100px; }
+  #main { flex: 1; display: flex; min-height: 0; }
+  #cy { flex: 1; }
+  #side { width: 250px; padding: 10px 12px; border-left: 1px solid #ccc; font-size: 13px; overflow: auto; }
+  #side h3 { margin: 0 0 6px; font-size: 14px; }
+  #side table { width: 100%; border-collapse: collapse; margin-bottom: 14px; }
+  #side td { padding: 2px 0; } #side td:last-child { text-align: right; font-weight: 600; }
+  #hint { color: #666; line-height: 1.4; }
+  #err { color: #b00; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <label>Sample <select id="sample"></select></label>
+  <label>or upload <input type="file" id="file" accept=".xes,.csv,.bpmn,.xml"></label>
+  <label>Max children <input type="range" id="max" min="3" max="12" value="7"> <span id="maxv">7</span></label>
+  <label title="Ignore rare edges when looking for subprocesses">Noise filter <input type="range" id="noise" min="0" max="0.5" step="0.05" value="0"> <span id="noisev">0</span></label>
+  <label title="needs the Azure OpenAI environment variables on the server (see README)"><input type="checkbox" id="llm"> LLM names (Azure)</label>
+  <button id="go">Decompose</button>
+  <button id="expand">Expand all</button>
+  <button id="collapse">Collapse all</button>
+  <span id="err"></span>
+</div>
+<div id="main">
+  <div id="cy"></div>
+  <div id="side">
+    <h3>Current view</h3>
+    <table id="view"></table>
+    <h3>Whole model</h3>
+    <table id="stats"></table>
+    <div id="hint">Click a <b>dark box</b> (subprocess) to open it.<br>Click the <b>outline</b> of an open subprocess to close it.<br>Edge width = frequency (numbers shown when the view is small).</div>
+  </div>
+</div>
+<script>
+cytoscapeDagre(cytoscape);
+const START = "__start__", END = "__end__";
+let M = null;            // result of /api/decompose
+let open = new Set();    // opened groups
+let path = {};           // activity -> [ancestor groups below root ..., activity]
+const cy = cytoscape({
+  container: document.getElementById("cy"),
+  wheelSensitivity: 0.3,
+  style: [
+    { selector: "node", style: { label: "data(label)", "text-valign": "center", "text-halign": "center", "font-size": 12,
+        "text-wrap": "wrap", "text-max-width": 110, width: 130, height: 46, shape: "round-rectangle",
+        "background-color": "#fff", "border-width": 1.5, "border-color": "#333" } },
+    { selector: ".group", style: { "background-color": "#222", color: "#fff", "border-color": "#222", height: 54, "font-weight": 600 } },
+    { selector: ":parent", style: { "background-color": "#f4f4f4", "background-opacity": 1, color: "#222", "text-valign": "top",
+        "border-style": "dashed", "border-color": "#777", "font-weight": 600, padding: 14, shape: "rectangle" } },
+    { selector: ".terminal", style: { shape: "ellipse", width: 40, height: 40, "background-color": "#888", color: "#fff", "border-color": "#888", "font-size": 10 } },
+    { selector: "edge", style: { width: "data(w)", "line-color": "#777", "target-arrow-color": "#777", "target-arrow-shape": "triangle",
+        "curve-style": "bezier" } },
+    { selector: "edge.lbl", style: { label: "data(f)", "font-size": 9, color: "#555", "text-background-color": "#fff", "text-background-opacity": 0.8 } },
+  ],
+});
+
+function rep(a) {            // what is visible for activity a
+  for (const n of path[a]) if (!(n in M.groups) || !open.has(n)) return n;
+}
+function render() {
+  const els = [], edges = new Map(), vis = new Set();
+  M.edges.forEach(([u, v, f]) => {
+    const a = (u === START || u === END) ? u : rep(u), b = (v === START || v === END) ? v : rep(v);
+    if (a === b) return;
+    const k = a + "→" + b;
+    edges.set(k, { a, b, f: (edges.get(k)?.f || 0) + f });
+  });
+  const addNode = (id) => {
+    if (vis.has(id)) return; vis.add(id);
+    if (id === START || id === END) { els.push({ data: { id, label: id === START ? "start" : "end" }, classes: "terminal" }); return; }
+    const isGroup = id in M.groups, info = isGroup ? M.groups[id] : M.activities[id];
+    const parent = info.parent !== M.root ? info.parent : undefined;
+    if (parent) addNode(parent);
+    els.push({ data: { id, parent, label: isGroup ? `${info.label}\n(${info.size} activities)` : id }, classes: isGroup ? "group" : "" });
+  };
+  for (const g of open) if (g !== M.root) addNode(g);   // open groups are drawn as containers
+  edges.forEach(e => { addNode(e.a); addNode(e.b); });
+  // groups that are open but have no visible content can't happen: every child is visible
+  const maxf = Math.max(1, ...[...edges.values()].map(e => e.f));
+  edges.forEach(e => els.push({ data: { id: e.a + "→" + e.b, source: e.a, target: e.b, f: e.f, w: 1 + 7 * Math.log(1 + e.f) / Math.log(1 + maxf) }, classes: edges.size <= 30 ? "lbl" : "" }));
+  // an open group has to be a compound node: mark it (group class removed so it is drawn as container)
+  cy.elements().remove();
+  cy.add(els);
+  cy.layout({ name: "dagre", rankDir: "LR", nodeSep: 30, rankSep: 70, animate: false }).run();
+  cy.fit(undefined, 30);
+  const nodes = els.filter(e => !e.data.source && !e.data.id.startsWith("__"));
+  document.getElementById("view").innerHTML =
+    `<tr><td>Nodes shown</td><td>${nodes.filter(n => !cy.getElementById(n.data.id).isParent()).length}</td></tr>` +
+    `<tr><td>Edges shown</td><td>${edges.size}</td></tr><tr><td>Open subprocesses</td><td>${open.size}</td></tr>`;
+}
+cy.on("tap", "node", ev => {
+  const n = ev.target, id = n.id();
+  if (n.isParent()) open.delete(id), [...open].forEach(o => { if (isInside(o, id)) open.delete(o); });
+  else if (id in M.groups) open.add(id);
+  else return;
+  render();
+});
+function isInside(g, anc) { for (let p = M.groups[g].parent; p; p = M.groups[p]?.parent) if (p === anc) return true; return false; }
+
+function collapseAll() { open = new Set(); render(); }
+function expandAll() { open = new Set(Object.keys(M.groups).filter(g => g !== M.root)); render(); }
+
+async function run() {
+  const fd = new FormData(), f = document.getElementById("file").files[0];
+  if (f) fd.append("file", f); else fd.append("sample", document.getElementById("sample").value);
+  fd.append("max_size", document.getElementById("max").value);
+  fd.append("noise", document.getElementById("noise").value);
+  fd.append("llm", document.getElementById("llm").checked);
+  document.getElementById("err").textContent = "working…";
+  const r = await fetch("/api/decompose", { method: "POST", body: fd });
+  if (!r.ok) { document.getElementById("err").textContent = (await r.json()).detail; return; }
+  M = await r.json();
+  document.getElementById("err").textContent = M.llm_error ? "LLM naming failed: " + M.llm_error : "";
+  path = {};
+  for (const a in M.activities) {
+    const p = [a]; for (let g = M.activities[a].parent; g && g !== M.root; g = M.groups[g].parent) p.unshift(g);
+    path[a] = p;
+  }
+  const s = M.stats;
+  document.getElementById("stats").innerHTML = Object.entries({
+    "Activities": s.activities, "Edges (activities)": s.edges, "Top-level nodes": s.top_nodes, "Top-level edges": s.top_edges,
+    "Hierarchy depth": s.depth, "Subprocesses": s.groups, "Max children": s.max_children }).map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
+  collapseAll();
+}
+for (const [id, out] of [["max", "maxv"], ["noise", "noisev"]])
+  document.getElementById(id).oninput = e => document.getElementById(out).textContent = e.target.value;
+document.getElementById("go").onclick = run;
+document.getElementById("expand").onclick = () => M && expandAll();
+document.getElementById("collapse").onclick = () => M && collapseAll();
+document.getElementById("file").onchange = run;
+document.getElementById("sample").onchange = () => { document.getElementById("file").value = ""; run(); };
+fetch("/api/samples").then(r => r.json()).then(list => {
+  document.getElementById("sample").innerHTML = list.map(n => `<option>${n}</option>`).join("");
+  if (list.length) run();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL">
+  <process id="p">
+    <startEvent id="s"/>
+    <task id="t1" name="Receive application"/>
+    <parallelGateway id="g1"/>
+    <task id="t2" name="Check identity"/>
+    <task id="t3" name="Check credit score"/>
+    <parallelGateway id="g2"/>
+    <exclusiveGateway id="g3"/>
+    <task id="t4" name="Approve loan"/>
+    <task id="t5" name="Reject loan"/>
+    <exclusiveGateway id="g4"/>
+    <task id="t6" name="Notify customer"/>
+    <endEvent id="e"/>
+    <sequenceFlow sourceRef="s" targetRef="t1"/>
+    <sequenceFlow sourceRef="t1" targetRef="g1"/>
+    <sequenceFlow sourceRef="g1" targetRef="t2"/>
+    <sequenceFlow sourceRef="g1" targetRef="t3"/>
+    <sequenceFlow sourceRef="t2" targetRef="g2"/>
+    <sequenceFlow sourceRef="t3" targetRef="g2"/>
+    <sequenceFlow sourceRef="g2" targetRef="g3"/>
+    <sequenceFlow sourceRef="g3" targetRef="t4"/>
+    <sequenceFlow sourceRef="g3" targetRef="t5"/>
+    <sequenceFlow sourceRef="t4" targetRef="g4"/>
+    <sequenceFlow sourceRef="t5" targetRef="g4"/>
+    <sequenceFlow sourceRef="g4" targetRef="t6"/>
+    <sequenceFlow sourceRef="t6" targetRef="e"/>
+  </process>
+</definitions>
