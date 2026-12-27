@@ -28,7 +28,9 @@ and `.tgf`) are **not** part of the repository: some files are larger than GitHu
 its own licence (most are published under CC BY, which requires attribution; check the page of each dataset).
 Download them from [4TU.ResearchData](https://data.4tu.nl) or the
 [IEEE Task Force on Process Mining](https://www.tf-pm.org/resources/logs) and put them into a `logs/` folder
-next to `app.py`; the app and `test_decompose.py` pick them up automatically. Without `logs/` everything still
+next to `app.py`; the app and `test_decompose.py` pick them up automatically. The logs we used were supplied
+with the course materials: if you are a member of the course or the team, put the whole supplied `logs/`
+folder in the repository root. Without `logs/` everything still
 works with the small demo files in `data/`.
 
 ## Using the app

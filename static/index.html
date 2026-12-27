@@ -64,9 +64,9 @@ const cy = cytoscape({
   wheelSensitivity: 0.3,
   style: [
     { selector: "node", style: { label: "data(label)", "text-valign": "center", "text-halign": "center", "font-size": 12,
-        "text-wrap": "wrap", "text-max-width": 110, width: 130, height: 46, shape: "round-rectangle",
+        "text-wrap": "wrap", "text-max-width": 150, width: "label", height: "label", padding: 9, "min-width": 130, "min-height": 46, shape: "round-rectangle",
         "background-color": "#fff", "border-width": 1.5, "border-color": "#333" } },
-    { selector: ".group", style: { "background-color": "#222", color: "#fff", "border-color": "#222", height: 54, "font-weight": 600 } },
+    { selector: ".group", style: { "background-color": "#222", color: "#fff", "border-color": "#222", "min-height": 54, "font-weight": 600 } },
     { selector: ":parent", style: { "background-color": "#f4f4f4", "background-opacity": 1, color: "#222", "text-valign": "top",
         "border-style": "dashed", "border-color": "#777", "font-weight": 600, padding: 14, shape: "rectangle" } },
     { selector: ".terminal", style: { shape: "ellipse", width: 40, height: 40, "background-color": "#888", color: "#fff", "border-color": "#888", "font-size": 10 } },
@@ -85,18 +85,22 @@ function siblingKey(u, v) {  // the two parts of the hierarchy that are siblings
   return pu[i] + "\u001f" + pv[i];
 }
 function layout() {
+  // edge labels are not known to the layout: leave room for the longest one between two layers
+  const shown = cy.edges(".lbl"), longest = Math.max(0, ...shown.map(e => Math.min(130, e.data("text").length * 6)));
+  const gap = 70 + (document.getElementById("layout").value === "elk-DOWN" ? Math.min(longest, 40) : longest);
   const choice = document.getElementById("layout").value;
   const opts = choice === "dagre"
-    ? { name: "dagre", rankDir: "LR", nodeSep: 30, rankSep: 70, animate: false }
+    ? { name: "dagre", rankDir: "LR", nodeSep: 30, rankSep: gap, animate: false }
     : { name: "elk", animate: false, nodeDimensionsIncludeLabels: true, padding: 30, elk: {
         algorithm: "layered", "elk.direction": choice.split("-")[1], "elk.hierarchyHandling": "INCLUDE_CHILDREN",
-        "elk.spacing.nodeNode": 30, "elk.layered.spacing.nodeNodeBetweenLayers": 70, "elk.spacing.edgeNode": 20,
+        "elk.spacing.nodeNode": 30, "elk.layered.spacing.nodeNodeBetweenLayers": gap, "elk.spacing.edgeNode": 20,
         "elk.padding": "[top=36,left=16,bottom=16,right=16]", "elk.layered.crossingMinimization.strategy": "LAYER_SWEEP",
         "elk.layered.nodePlacement.strategy": "NETWORK_SIMPLEX" } };
   const l = cy.layout(opts);
   l.one("layoutstop", () => cy.fit(undefined, 30));
   l.run();
 }
+function short(t) { return t.length > 60 ? t.slice(0, 57) + "…" : t; }
 function rep(a) {            // what is visible for activity a
   for (const n of path[a]) if (!(n in M.groups) || !open.has(n)) return n;
 }
@@ -119,7 +123,7 @@ function render() {
     const isGroup = id in M.groups, info = isGroup ? M.groups[id] : M.activities[id];
     const parent = info.parent !== M.root ? info.parent : undefined;
     if (parent) addNode(parent);
-    els.push({ data: { id, parent, label: isGroup ? `${info.label}\n(${info.size} activities)` : id }, classes: isGroup ? "group" : "" });
+    els.push({ data: { id, parent, label: isGroup ? `${short(info.label)}\n(${info.size} activities)` : short(id) }, classes: isGroup ? "group" : "" });
   };
   for (const g of open) if (g !== M.root) addNode(g);   // open groups are drawn as containers
   edges.forEach(e => { addNode(e.a); addNode(e.b); });
