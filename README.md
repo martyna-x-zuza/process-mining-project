@@ -42,10 +42,16 @@ works with the small demo files in `data/`.
   *Expand all* / *Collapse all* switch the whole model.
 - **Max children** = how many boxes one level may contain. **Noise filter** ignores rare edges when
   looking for subprocesses (all edges are still drawn).
-- **LLM names** lets a free local LLM name the subprocesses (see below). The LLM only names groups, the
-  grouping is always done by the algorithm. Without it, a group is named after its two most frequent activities.
+- **Layout** is automatic: the ELK layered layout (left to right or top to bottom) places nested subprocesses
+  as containers and routes edges around them; *dagre* is a simpler, faster alternative. *start/end* hides the
+  virtual start and end nodes, which often pull the whole picture apart. *Edge detail* hides the weakest edges of
+  the current view (the strongest in- and out-edge of every node always stays, so nothing gets disconnected).
+- **LLM names + edge labels** lets an LLM name the subprocesses and label the 200 strongest edges between
+  sibling nodes (e.g. "approved", "rework"); other edges show only their frequency. Hover an edge to read its
+  label in a big view. The LLM only writes text, the grouping is always done by the algorithm. Without it,
+  a group is named after its two most frequent activities and edges show just their frequency.
 
-### Optional: LLM names with Azure OpenAI
+### Optional: LLM names and edge labels with Azure OpenAI
 
 Copy `.env.example` to `.env` (same folder as `app.py`) and fill in the values:
 
@@ -62,7 +68,7 @@ AZURE_OPENAI_DEPLOYMENT=<name of your model deployment>
 `.env` is in `.gitignore`, so the key is not published. Variables already set in the shell take precedence.
 Restart the server after changing the file.
 
-Then tick *LLM names (Azure)*. The subprocess names are requested in batches of 40; if the configuration is
+Then tick *LLM names + edge labels (Azure)*. Names and labels are requested in batches of 40; if the configuration is
 incomplete or a call fails, the heuristic names stay and the message is shown in the toolbar.
 
 ## Method (`decompose.py`)
@@ -84,7 +90,7 @@ incomplete or a call fails, the heuristic names stay and the message is shown in
    A cut that only peels off a few leftover activities is used only if no cut is balanced. Without this rule real
    logs turn into very deep, lopsided hierarchies.
 4. If a cut gives more than *max children* parts, consecutive parts (sequence) or the smallest parts are merged.
-4. Nothing is deleted: a collapsed subprocess shows the summed frequency of all edges that enter / leave it.
+5. Nothing is deleted: a collapsed subprocess shows the summed frequency of all edges that enter / leave it.
 
 BPMN files are only converted to a DFG (gateways are contracted, sub-process contents are ignored), so BPMN is
 decomposed in the same way as logs. `data/claims.bpmn` has a rework loop and shows the SESE step in action.

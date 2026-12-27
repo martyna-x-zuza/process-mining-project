@@ -6,6 +6,8 @@
 <script src="https://unpkg.com/cytoscape@3.30.2/dist/cytoscape.min.js"></script>
 <script src="https://unpkg.com/dagre@0.8.5/dist/dagre.min.js"></script>
 <script src="https://unpkg.com/cytoscape-dagre@2.5.0/cytoscape-dagre.js"></script>
+<script src="https://unpkg.com/elkjs@0.9.3/lib/elk.bundled.js"></script>
+<script src="https://unpkg.com/cytoscape-elk@2.2.0/dist/cytoscape-elk.js"></script>
 <style>
   body { margin: 0; font-family: system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; }
   #bar { padding: 8px 12px; background: #f2f2f2; border-bottom: 1px solid #ccc; display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
@@ -27,8 +29,15 @@
   <label>or upload <input type="file" id="file" accept=".xes,.csv,.bpmn,.xml"></label>
   <label>Max children <input type="range" id="max" min="3" max="12" value="7"> <span id="maxv">7</span></label>
   <label title="Ignore rare edges when looking for subprocesses">Noise filter <input type="range" id="noise" min="0" max="0.5" step="0.05" value="0"> <span id="noisev">0</span></label>
-  <label title="needs the Azure OpenAI environment variables on the server (see README)"><input type="checkbox" id="llm"> LLM names (Azure)</label>
+  <label title="needs the Azure OpenAI settings on the server (see README); names the subprocesses and the most important edges"><input type="checkbox" id="llm"> LLM names + edge labels (Azure)</label>
   <button id="go">Decompose</button>
+  <label>Layout <select id="layout">
+    <option value="elk-RIGHT">automatic, left to right</option>
+    <option value="elk-DOWN">automatic, top to bottom</option>
+    <option value="dagre">dagre (fast, simple)</option>
+  </select></label>
+  <label><input type="checkbox" id="terminals" checked> start/end</label>
+  <label title="Hide weak edges in the current view (the strongest edges of every node always stay)">Edge detail <input type="range" id="detail" min="0" max="50" value="0"> <span id="detailv">all</span></label>
   <button id="expand">Expand all</button>
   <button id="collapse">Collapse all</button>
   <span id="err"></span>
@@ -40,11 +49,12 @@
     <table id="view"></table>
     <h3>Whole model</h3>
     <table id="stats"></table>
-    <div id="hint">Click a <b>dark box</b> (subprocess) to open it.<br>Click the <b>outline</b> of an open subprocess to close it.<br>Edge width = frequency (numbers shown when the view is small).</div>
+    <div id="hint">Click a <b>dark box</b> (subprocess) to open it.<br>Click the <b>outline</b> of an open subprocess to close it.<br>Edge width = frequency. Labels are shown when the view is small; hover an edge to see its label otherwise.</div>
   </div>
 </div>
 <script>
 cytoscapeDagre(cytoscape);
+cytoscape.use(cytoscapeElk);
 const START = "__start__", END = "__end__";
 let M = null;            // result of /api/decompose
 let open = new Set();    // opened groups
@@ -62,20 +72,46 @@ const cy = cytoscape({
     { selector: ".terminal", style: { shape: "ellipse", width: 40, height: 40, "background-color": "#888", color: "#fff", "border-color": "#888", "font-size": 10 } },
     { selector: "edge", style: { width: "data(w)", "line-color": "#777", "target-arrow-color": "#777", "target-arrow-shape": "triangle",
         "curve-style": "bezier" } },
-    { selector: "edge.lbl", style: { label: "data(f)", "font-size": 9, color: "#555", "text-background-color": "#fff", "text-background-opacity": 0.8 } },
+    { selector: "edge.lbl, edge.hover", style: { label: "data(text)", "font-size": 10, color: "#333", "text-wrap": "wrap", "text-max-width": 130,
+        "text-background-color": "#fff", "text-background-opacity": 0.9, "text-background-padding": 2, "z-index": 10 } },
+    { selector: "edge.hover", style: { "line-color": "#d33", "target-arrow-color": "#d33" } },
   ],
 });
 
+function siblingKey(u, v) {  // the two parts of the hierarchy that are siblings and contain u and v
+  const pu = path[u], pv = path[v];
+  let i = 0;
+  while (pu[i] === pv[i]) i++;
+  return pu[i] + "\u001f" + pv[i];
+}
+function layout() {
+  const choice = document.getElementById("layout").value;
+  const opts = choice === "dagre"
+    ? { name: "dagre", rankDir: "LR", nodeSep: 30, rankSep: 70, animate: false }
+    : { name: "elk", animate: false, nodeDimensionsIncludeLabels: true, padding: 30, elk: {
+        algorithm: "layered", "elk.direction": choice.split("-")[1], "elk.hierarchyHandling": "INCLUDE_CHILDREN",
+        "elk.spacing.nodeNode": 30, "elk.layered.spacing.nodeNodeBetweenLayers": 70, "elk.spacing.edgeNode": 20,
+        "elk.padding": "[top=36,left=16,bottom=16,right=16]", "elk.layered.crossingMinimization.strategy": "LAYER_SWEEP",
+        "elk.layered.nodePlacement.strategy": "NETWORK_SIMPLEX" } };
+  const l = cy.layout(opts);
+  l.one("layoutstop", () => cy.fit(undefined, 30));
+  l.run();
+}
 function rep(a) {            // what is visible for activity a
   for (const n of path[a]) if (!(n in M.groups) || !open.has(n)) return n;
 }
 function render() {
   const els = [], edges = new Map(), vis = new Set();
+  const showTerminals = document.getElementById("terminals").checked, labels = M.edge_labels || {};
   M.edges.forEach(([u, v, f]) => {
+    const term = u === START || u === END || v === START || v === END;
+    if (term && !showTerminals) return;
     const a = (u === START || u === END) ? u : rep(u), b = (v === START || v === END) ? v : rep(v);
     if (a === b) return;
-    const k = a + "→" + b;
-    edges.set(k, { a, b, f: (edges.get(k)?.f || 0) + f });
+    const k = a + "→" + b, e = edges.get(k) || { a, b, f: 0, best: 0, llm: "" };
+    e.f += f;
+    if (!term && f > e.best) { e.best = f; e.llm = labels[siblingKey(u, v)] || ""; }  // label of the strongest edge inside
+    edges.set(k, e);
   });
   const addNode = (id) => {
     if (vis.has(id)) return; vis.add(id);
@@ -87,14 +123,26 @@ function render() {
   };
   for (const g of open) if (g !== M.root) addNode(g);   // open groups are drawn as containers
   edges.forEach(e => { addNode(e.a); addNode(e.b); });
-  // groups that are open but have no visible content can't happen: every child is visible
+  // hide weak edges, but keep the strongest in and out edge of every node so nothing gets disconnected
+  const thr = +document.getElementById("detail").value / 100;
+  if (thr > 0) {
+    const top = Math.max(...[...edges.values()].map(e => e.f)), keep = new Set(), bestOut = {}, bestIn = {};
+    edges.forEach((e, k) => {
+      if (e.f >= thr * top) keep.add(k);
+      if (!bestOut[e.a] || e.f > edges.get(bestOut[e.a]).f) bestOut[e.a] = k;
+      if (!bestIn[e.b] || e.f > edges.get(bestIn[e.b]).f) bestIn[e.b] = k;
+    });
+    Object.values(bestOut).forEach(k => keep.add(k)); Object.values(bestIn).forEach(k => keep.add(k));
+    [...edges.keys()].forEach(k => { if (!keep.has(k)) edges.delete(k); });
+  }
   const maxf = Math.max(1, ...[...edges.values()].map(e => e.f));
-  edges.forEach(e => els.push({ data: { id: e.a + "→" + e.b, source: e.a, target: e.b, f: e.f, w: 1 + 7 * Math.log(1 + e.f) / Math.log(1 + maxf) }, classes: edges.size <= 30 ? "lbl" : "" }));
+  const fmt = n => Math.round(n).toLocaleString();
+  edges.forEach(e => els.push({ data: { id: e.a + "→" + e.b, source: e.a, target: e.b, f: e.f, text: (e.llm ? e.llm + " · " : "") + fmt(e.f),
+      w: 1 + 7 * Math.log(1 + e.f) / Math.log(1 + maxf) }, classes: edges.size <= 30 ? "lbl" : "" }));
   // an open group has to be a compound node: mark it (group class removed so it is drawn as container)
   cy.elements().remove();
   cy.add(els);
-  cy.layout({ name: "dagre", rankDir: "LR", nodeSep: 30, rankSep: 70, animate: false }).run();
-  cy.fit(undefined, 30);
+  layout();
   const nodes = els.filter(e => !e.data.source && !e.data.id.startsWith("__"));
   document.getElementById("view").innerHTML =
     `<tr><td>Nodes shown</td><td>${nodes.filter(n => !cy.getElementById(n.data.id).isParent()).length}</td></tr>` +
@@ -107,10 +155,14 @@ cy.on("tap", "node", ev => {
   else return;
   render();
 });
+cy.on("mouseover", "edge", ev => ev.target.addClass("hover"));
+cy.on("mouseout", "edge", ev => ev.target.removeClass("hover"));
 function isInside(g, anc) { for (let p = M.groups[g].parent; p; p = M.groups[p]?.parent) if (p === anc) return true; return false; }
 
 function collapseAll() { open = new Set(); render(); }
-function expandAll() { open = new Set(Object.keys(M.groups).filter(g => g !== M.root)); render(); }
+function expandAll() {
+  if (M.stats.activities > 150 && !confirm(`Expanding ${M.stats.activities} activities can take a long time and will be hard to read. Continue?`)) return;
+  open = new Set(Object.keys(M.groups).filter(g => g !== M.root)); render(); }
 
 async function run() {
   const fd = new FormData(), f = document.getElementById("file").files[0];
@@ -138,6 +190,12 @@ for (const [id, out] of [["max", "maxv"], ["noise", "noisev"]])
   document.getElementById(id).oninput = e => document.getElementById(out).textContent = e.target.value;
 document.getElementById("go").onclick = run;
 document.getElementById("expand").onclick = () => M && expandAll();
+document.getElementById("detail").oninput = e => {
+  document.getElementById("detailv").textContent = e.target.value === "0" ? "all" : "≥ " + e.target.value + " %";
+  if (M) render();
+};
+document.getElementById("layout").onchange = () => M && render();
+document.getElementById("terminals").onchange = () => M && render();
 document.getElementById("collapse").onclick = () => M && collapseAll();
 document.getElementById("file").onchange = run;
 document.getElementById("sample").onchange = () => { document.getElementById("file").value = ""; run(); };

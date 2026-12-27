@@ -7,7 +7,7 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
 from decompose import decompose, load_dfg
-from naming import llm_names
+from naming import llm_edge_labels, llm_names
 
 HERE = Path(__file__).parent
 load_dotenv(HERE / ".env")  # optional settings for LLM naming, see .env.example
@@ -28,7 +28,7 @@ def cached_dfg(path, mtime):  # big logs take a while to parse: do it once, not 
 
 @app.get("/")
 def index():
-    return FileResponse(HERE / "static" / "index.html")
+    return FileResponse(HERE / "static" / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/api/samples")
@@ -56,5 +56,7 @@ async def api_decompose(file: UploadFile | None = File(None), sample: str = Form
         raise HTTPException(400, f"Could not process the file: {e}")
     if llm:
         llm_names(result)
+        if "llm_error" not in result:  # edge labels use the (new) names of the groups
+            llm_edge_labels(result)
     result["name"] = name
     return result
